@@ -45,6 +45,9 @@ FALLBACK_ROLE_ID = 1427185190978981949
 # Verified user role (given to all verified users)
 VERIFIED_ROLE_ID = 1424952278296825980
 
+# Log channel for verification confirmations
+VERIFICATION_LOG_CHANNEL_ID = 1424962071165931622
+
 # Helper function to normalize guild names for comparison
 def normalize_guild_name(guild_name):
     """Normalize guild name: lowercase and remove extra spaces"""
@@ -104,12 +107,14 @@ async def get_guild_from_aqw(username):
                     if "Not Found!" in html or "Character not found" in html:
                         return None
                     
-                    # Look for guild= pattern in the page source
-                    guild_match = re.search(r'guild=([^&"\'\s]+)', html)
+                    # Look for guild= pattern in the page source (captures full multi-word guild names)
+                    guild_match = re.search(r'guild=([^&"\']+)', html)
                     if guild_match:
                         guild_name = guild_match.group(1)
                         # URL decode if needed
                         guild_name = guild_name.replace('%20', ' ')
+                        # Strip any trailing whitespace
+                        guild_name = guild_name.strip()
                         return guild_name
                     
                     return "No Guild"
@@ -210,6 +215,32 @@ class VerificationModal(Modal, title="AQW Verification"):
                     guild_name,
                     role_id
                 )
+                
+                # Change user's nickname to AQW username
+                try:
+                    await interaction.user.edit(nick=username)
+                except discord.Forbidden:
+                    print(f"Cannot change nickname for {interaction.user} - insufficient permissions")
+                except Exception as e:
+                    print(f"Error changing nickname: {e}")
+                
+                # Send verification log to log channel
+                try:
+                    log_channel = interaction.guild.get_channel(VERIFICATION_LOG_CHANNEL_ID)
+                    if log_channel and hasattr(log_channel, 'send'):
+                        log_embed = discord.Embed(
+                            title="**Verification Complete**",
+                            color=discord.Color.green()
+                        )
+                        log_embed.add_field(name="**Verified User:**", value=f"{interaction.user.mention}", inline=False)
+                        log_embed.add_field(name="**AQW Username:**", value=username, inline=False)
+                        log_embed.add_field(name="**User:**", value=interaction.user.mention, inline=False)
+                        log_embed.add_field(name="**Role Added:**", value=guild_role.name if guild_role else "Unknown Role", inline=False)
+                        log_embed.set_thumbnail(url="https://i.imgur.com/Brpvf7h.jpeg")
+                        
+                        await log_channel.send(embed=log_embed)
+                except Exception as e:
+                    print(f"Error sending verification log: {e}")
                 
                 if matched_guild_key:
                     await interaction.followup.send(
