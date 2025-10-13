@@ -1,0 +1,70 @@
+# Discord AQW Verification Bot
+
+## Overview
+A Discord bot for Adventure Quest PH that automatically verifies users by scraping their AQW character pages and assigning guild-based roles.
+
+## Features
+- `/setup-panel-verification` slash command to create verification panel
+- Interactive embed with Verify button
+- Modal form to collect AQW username
+- Automatic web scraping of AQW character pages
+- Role assignment based on 21 different guild mappings
+- Fallback role for users not in mapped guilds
+- SQLite database tracking to prevent duplicate verifications
+- Error handling for invalid usernames
+
+## Project Architecture
+- **bot.py**: Main Discord bot implementation
+- **bot.db**: SQLite database for storing verified users (auto-created on first run)
+- **Discord.py**: Library for Discord API interactions
+- **aiohttp + BeautifulSoup**: Web scraping for AQW character pages
+
+## Setup Instructions
+
+### 1. Get Discord Bot Token
+1. Go to [Discord Developer Portal](https://discord.com/developers/applications)
+2. Create a new Application or select existing one
+3. Navigate to "Bot" section in left sidebar
+4. Click "Reset Token" to reveal your bot token
+5. Copy the token (you won't see it again without resetting)
+
+### 2. Add Token to Replit Secrets
+The bot requires a `DISCORD_TOKEN` environment variable with your Discord bot token.
+
+### 3. Invite Bot to Server
+1. In Discord Developer Portal, go to OAuth2 > URL Generator
+2. Select scopes: `bot` and `applications.commands`
+3. Select bot permissions: `Manage Roles`, `Send Messages`, `Read Messages/View Channels`
+4. Copy the generated URL and open it to invite bot to your server
+
+### 4. Run the Bot
+The bot will automatically start when you run this Repl. It will:
+- Initialize the SQLite database
+- Sync slash commands with Discord
+- Start listening for verification requests
+
+## Guild to Role Mappings
+The bot supports 21 guilds with specific role assignments:
+- SCAR, THRONE, CRUEL, VANAHEIM, RESOLUTION
+- Ultra Run Express, ALTER, GOAT, MISFIT, R3VENANT
+- REVENANCE, LUMINARY, ELITE, HERO, VILLAIN
+- DRACUL, TYRANTS, ETERNAL MONARCHS, POLEMIC, ACTIUM, CONSTELLO
+
+Users in other guilds receive the fallback role (ID: 1427185190978981949).
+
+## Usage
+1. Admin runs `/setup-panel-verification` in desired channel
+2. Users click the "Verify" button on the embed
+3. Users enter their AQW username in the modal
+4. Bot scrapes their AQW character page
+5. Bot assigns appropriate role based on guild membership
+6. Verification is stored in database to prevent duplicates
+
+## Recent Changes
+- Initial bot implementation (October 13, 2025)
+- Added web scraping functionality for AQW character pages
+- Implemented guild-based role assignment system
+- Added SQLite database for verification tracking
+
+## User Preferences
+None yet.
