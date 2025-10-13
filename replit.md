@@ -8,9 +8,12 @@ A Discord bot for Adventure Quest PH that automatically verifies users by scrapi
 - Interactive embed with Verify button
 - Modal form to collect AQW username
 - Automatic web scraping of AQW character pages
+- **Case-insensitive guild matching** with normalized spacing (handles "CRUEL", "cRuel", "cruel", etc.)
 - Role assignment based on 21 different guild mappings
 - Fallback role for users not in mapped guilds
-- SQLite database tracking to prevent duplicate verifications
+- **Verified role** (ID: 1424952278296825980) automatically assigned to all verified users
+- **Unlimited verification for admins** - administrators can verify multiple times
+- SQLite database tracking to prevent duplicate verifications (except admins)
 - Error handling for invalid usernames
 
 ## Project Architecture
@@ -67,6 +70,9 @@ Users in other guilds receive the fallback role (ID: 1427185190978981949).
 - Added SQLite database for verification tracking
 - Fixed persistent view registration to ensure Verify button works after bot restarts
 - Added proper type checking and error handling for guild/member verification
+- **Added case-insensitive guild matching** with space normalization (October 13, 2025)
+- **Implemented unlimited verification for administrators** (October 13, 2025)
+- **Added automatic Verified role assignment** (ID: 1424952278296825980) for all verified users (October 13, 2025)
 
 ## User Preferences
 None yet.
