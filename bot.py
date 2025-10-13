@@ -145,6 +145,20 @@ class VerificationModal(Modal, title="AQW Verification"):
         
         # Assign the role
         try:
+            if not interaction.guild:
+                await interaction.followup.send(
+                    "❌ This command can only be used in a server.",
+                    ephemeral=True
+                )
+                return
+            
+            if not isinstance(interaction.user, discord.Member):
+                await interaction.followup.send(
+                    "❌ Unable to assign roles. Please try again.",
+                    ephemeral=True
+                )
+                return
+            
             role = interaction.guild.get_role(role_id)
             if role:
                 await interaction.user.add_roles(role)
@@ -214,8 +228,11 @@ async def setup_panel(interaction: discord.Interaction):
     view = VerificationView()
     
     # Send the embed with the button
-    await interaction.channel.send(embed=embed, view=view)
-    await interaction.response.send_message("✅ Verification panel created!", ephemeral=True)
+    if interaction.channel and hasattr(interaction.channel, 'send'):
+        await interaction.channel.send(embed=embed, view=view)
+        await interaction.response.send_message("✅ Verification panel created!", ephemeral=True)
+    else:
+        await interaction.response.send_message("❌ Cannot send messages in this channel.", ephemeral=True)
 
 # Error handler for permission issues
 @setup_panel.error
@@ -231,6 +248,9 @@ async def setup_panel_error(interaction: discord.Interaction, error: app_command
 async def on_ready():
     # Initialize database
     init_db()
+    
+    # Register persistent views so buttons work after bot restarts
+    client.add_view(VerificationView())
     
     # Sync commands
     await tree.sync()
