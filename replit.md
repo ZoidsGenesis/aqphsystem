@@ -8,11 +8,14 @@ A Discord bot for Adventure Quest PH that automatically verifies users by scrapi
 - Interactive embed with Verify button
 - Modal form to collect AQW username
 - Automatic web scraping of AQW character pages
+- **Multi-word guild support** - Correctly captures full guild names with spaces (e.g., "Ultra Run Express")
 - **Case-insensitive guild matching** with normalized spacing (handles "CRUEL", "cRuel", "cruel", etc.)
 - Role assignment based on 21 different guild mappings
-- Fallback role for users not in mapped guilds
+- Fallback role for users not in mapped guilds (LONE ADVENTURER - ID: 1427185190978981949)
 - **Verified role** (ID: 1424952278296825980) automatically assigned to all verified users
 - **Unlimited verification for admins** - administrators can verify multiple times
+- **Automatic nickname change** - User's server nickname changes to their AQW username upon verification
+- **Verification logging** - Posts detailed embed to channel 1424962071165931622 with user info and role assigned
 - SQLite database tracking to prevent duplicate verifications (except admins)
 - Error handling for invalid usernames
 
@@ -73,6 +76,9 @@ Users in other guilds receive the fallback role (ID: 1427185190978981949).
 - **Added case-insensitive guild matching** with space normalization (October 13, 2025)
 - **Implemented unlimited verification for administrators** (October 13, 2025)
 - **Added automatic Verified role assignment** (ID: 1424952278296825980) for all verified users (October 13, 2025)
+- **Fixed multi-word guild scraping** - Updated regex to capture full guild names with spaces (October 13, 2025)
+- **Added automatic nickname change** - Users' nicknames are changed to their AQW username upon verification (October 13, 2025)
+- **Added verification logging** - Verification completions are logged to channel 1424962071165931622 (October 13, 2025)
 
 ## User Preferences
 None yet.
