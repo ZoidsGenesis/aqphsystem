@@ -228,6 +228,9 @@ class VerificationModal(Modal, title="AQW Verification"):
                 try:
                     log_channel = interaction.guild.get_channel(VERIFICATION_LOG_CHANNEL_ID)
                     if log_channel and hasattr(log_channel, 'send'):
+                        # Create logo file attachment
+                        logo_file = discord.File("assets/logo.png", filename="logo.png")
+                        
                         log_embed = discord.Embed(
                             title="**Verification Complete**",
                             color=discord.Color.green()
@@ -235,10 +238,18 @@ class VerificationModal(Modal, title="AQW Verification"):
                         log_embed.add_field(name="**Verified User:**", value=f"{interaction.user.mention}", inline=False)
                         log_embed.add_field(name="**AQW Username:**", value=username, inline=False)
                         log_embed.add_field(name="**User:**", value=interaction.user.mention, inline=False)
-                        log_embed.add_field(name="**Role Added:**", value=guild_role.name if guild_role else "Unknown Role", inline=False)
-                        log_embed.set_thumbnail(url="https://i.imgur.com/Brpvf7h.jpeg")
                         
-                        await log_channel.send(embed=log_embed)
+                        # Build role added text with both guild role and verified role
+                        roles_text = ""
+                        if guild_role:
+                            roles_text += f"{guild_role.mention} (Guild Role)\n"
+                        if verified_role:
+                            roles_text += f"{verified_role.mention} (Verified Role)"
+                        
+                        log_embed.add_field(name="**Role Added:**", value=roles_text or "Unknown Role", inline=False)
+                        log_embed.set_thumbnail(url="attachment://logo.png")
+                        
+                        await log_channel.send(file=logo_file, embed=log_embed)
                 except Exception as e:
                     print(f"Error sending verification log: {e}")
                 
@@ -277,8 +288,15 @@ class VerificationView(View):
 @tree.command(name="setup-panel-verification", description="Setup the verification panel (Admin only)")
 @app_commands.checks.has_permissions(administrator=True)
 async def setup_panel(interaction: discord.Interaction):
-    # Create the embed
-    embed = discord.Embed(
+    # Create file objects for attachments
+    welcome_gif = discord.File("assets/welcome.gif", filename="welcome.gif")
+    
+    # First embed - displays the GIF only
+    gif_embed = discord.Embed(color=discord.Color.gold())
+    gif_embed.set_image(url="attachment://welcome.gif")
+    
+    # Second embed - displays the welcome message
+    welcome_embed = discord.Embed(
         title="Welcome to Adventure Quest PH!",
         description=(
             "We're thrilled to have you join our tambayan! ❤️\n\n"
@@ -290,16 +308,15 @@ async def setup_panel(interaction: discord.Interaction):
             "🔹 Most importantly—have fun and enjoy the game! 🎮\n"
             "🔹 We live, we eat, we grind, and we never sleep. Battle on!"
         ),
-        color=discord.Color.blue()
+        color=discord.Color.gold()
     )
-    embed.set_thumbnail(url="https://i.imgur.com/Brpvf7h.jpeg")
     
     # Create the view with the Verify button
     view = VerificationView()
     
-    # Send the embed with the button
+    # Send both embeds with the button
     if interaction.channel and hasattr(interaction.channel, 'send'):
-        await interaction.channel.send(embed=embed, view=view)
+        await interaction.channel.send(file=welcome_gif, embeds=[gif_embed, welcome_embed], view=view)
         await interaction.response.send_message("✅ Verification panel created!", ephemeral=True)
     else:
         await interaction.response.send_message("❌ Cannot send messages in this channel.", ephemeral=True)

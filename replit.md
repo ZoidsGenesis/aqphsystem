@@ -79,6 +79,9 @@ Users in other guilds receive the fallback role (ID: 1427185190978981949).
 - **Fixed multi-word guild scraping** - Updated regex to capture full guild names with spaces (October 13, 2025)
 - **Added automatic nickname change** - Users' nicknames are changed to their AQW username upon verification (October 13, 2025)
 - **Added verification logging** - Verification completions are logged to channel 1424962071165931622 (October 13, 2025)
+- **Added two-embed verification panel** - Panel displays welcome.gif in top embed and welcome message in bottom embed (October 13, 2025)
+- **Compressed assets for Discord compatibility** - logo.png (5.2MB) and welcome.gif (5.0MB) are under Discord's 8MB limit (October 13, 2025)
+- **Fixed asset deployment** - Updated .gitignore to track compressed assets in version control (October 13, 2025)
 
 ## User Preferences
 None yet.

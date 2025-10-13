@@ -30,6 +30,9 @@ env/
 *.sqlite
 *.sqlite3
 
+# Assets - ignore original uncompressed files only
+assets/*_original.*
+
 # Environment variables
 .env
 
