@@ -1,0 +1,62 @@
+Create a Discord bot in Python using discord.py (or nextcord/pycord) that automatically creates a SQLite database file named bot.db if needed. The bot should include the following features:
+
+1. **Slash Command /setup-panel-verification**  
+   - When a server admin runs this command, the bot sends an **embed panel** in the channel containing:  
+     - **Thumbnail:** https://i.imgur.com/Brpvf7h.jpeg  
+     - "**Welcome to Adventure Quest PH!**  
+       We’re thrilled to have you join our tambayan! ❤️  
+
+       Please take a moment to:  
+       🔹 Read the **Server Rules** at <#1418243159221076059>  
+       🔹 Connect your AQW username by clicking Verify  
+       🔹 Pick your **Roles** to access private channels at <#1418243800668569601>  
+       🔹 Join us in events, raids, and quests ⚔️  
+       🔹 Most importantly—have fun and enjoy the game! 🎮  
+       🔹 We live, we eat, we grind, and we never sleep. Battle on!"  
+
+   - The embed should include a **button labeled "Verify"**.
+
+2. **Verify Button Behavior**  
+   - When the user clicks "Verify," a **modal** appears asking for their **AQW Username**.  
+   - When the user submits the modal:  
+     1. The bot scrapes `https://account.aq.com/CharPage?id=<Username>` and reads the **page source**.  
+     2. The bot looks for the text `guild=<GUILD>` in the page source.  
+     3. The bot checks if the found guild matches one of these guild-role mappings:  
+        ```
+        SCAR = 1427165973177438239
+        THRONE = 1427166138923749376
+        CRUEL = 1427166287473152020
+        VANAHEIM = 1427166170661912576
+        RESOLUTION = 1427166337393754133
+        Ultra Run Express = 1427166421401604179
+        ALTER = 1427166503828197478
+        GOAT = 1427166533339185234
+        MISFIT = 1427166573772275733
+        R3VENANT = 1427166604713656452
+        REVENANCE = 1427166646232940586
+        LUMINARY = 1427166708598046861
+        ELITE = 1427166745818300520
+        HERO = 1427166775337812040
+        VILLAIN = 1427166825229062297
+        DRACUL = 1427166856904708096
+        TYRANTS = 1427166891415437383
+        ETERNAL MONARCHS = 1427168128412160074
+        POLEMIC = 1427168367634288661
+        ACTIUM = 1427168327830343751
+        CONSTELLO = 1427168279335669780
+        ```
+     4. If the guild is on the list, the bot gives the user the **corresponding role**.  
+     5. If the guild is **not on the list**, the bot gives the user the **1427185190978981949** role.  
+     6. If the username cannot be found or the page contains “Not Found!”, the bot **exits the modal** and sends a message:  
+        `"Couldn't find character, please Verify again and put your real username."`
+
+3. **Database Usage (Optional)**  
+   - Use `bot.db` (SQLite) if needed to store verified usernames and assigned roles to prevent duplicates or manage future stats.  
+   - If not needed, the bot can operate entirely in memory.
+
+4. **Additional Requirements**  
+   - Use **discord.py / nextcord / pycord** with slash commands, buttons, and modals.  
+   - Handle errors gracefully (e.g., invalid usernames, missing guilds, missing roles).  
+   - Ensure roles are assigned **only once** and correctly.    
+
+Write the **complete Python bot code** in a single file named `bot.py` with comments explaining each section.
