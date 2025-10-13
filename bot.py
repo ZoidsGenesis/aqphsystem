@@ -42,6 +42,17 @@ GUILD_ROLES = {
 # Fallback role for users not in the mapped guilds
 FALLBACK_ROLE_ID = 1427185190978981949
 
+# Verified user role (given to all verified users)
+VERIFIED_ROLE_ID = 1424952278296825980
+
+# Helper function to normalize guild names for comparison
+def normalize_guild_name(guild_name):
+    """Normalize guild name: lowercase and remove extra spaces"""
+    if not guild_name:
+        return ""
+    # Convert to lowercase and replace multiple spaces with single space
+    return ' '.join(guild_name.lower().split())
+
 # Database initialization
 def init_db():
     conn = sqlite3.connect('bot.db')
@@ -122,8 +133,13 @@ class VerificationModal(Modal, title="AQW Verification"):
         
         username = self.aqw_username.value.strip()
         
-        # Check if already verified
-        if is_user_verified(interaction.user.id):
+        # Check if user is admin (admins can verify unlimited times)
+        is_admin = False
+        if isinstance(interaction.user, discord.Member):
+            is_admin = interaction.user.guild_permissions.administrator
+        
+        # Check if already verified (skip for admins)
+        if not is_admin and is_user_verified(interaction.user.id):
             await interaction.followup.send(
                 "You have already been verified!",
                 ephemeral=True
@@ -140,8 +156,18 @@ class VerificationModal(Modal, title="AQW Verification"):
             )
             return
         
-        # Determine which role to assign
-        role_id = GUILD_ROLES.get(guild_name, FALLBACK_ROLE_ID)
+        # Normalize the scraped guild name for matching
+        normalized_scraped_guild = normalize_guild_name(guild_name)
+        
+        # Find matching guild role (case-insensitive, space-normalized)
+        role_id = FALLBACK_ROLE_ID
+        matched_guild_key = None
+        
+        for guild_key, guild_role_id in GUILD_ROLES.items():
+            if normalize_guild_name(guild_key) == normalized_scraped_guild:
+                role_id = guild_role_id
+                matched_guild_key = guild_key
+                break
         
         # Assign the role
         try:
@@ -159,9 +185,22 @@ class VerificationModal(Modal, title="AQW Verification"):
                 )
                 return
             
-            role = interaction.guild.get_role(role_id)
-            if role:
-                await interaction.user.add_roles(role)
+            # Get guild role
+            guild_role = interaction.guild.get_role(role_id)
+            
+            # Get verified role (given to all verified users)
+            verified_role = interaction.guild.get_role(VERIFIED_ROLE_ID)
+            
+            # Collect roles to assign
+            roles_to_add = []
+            if guild_role:
+                roles_to_add.append(guild_role)
+            if verified_role:
+                roles_to_add.append(verified_role)
+            
+            # Assign all roles at once
+            if roles_to_add:
+                await interaction.user.add_roles(*roles_to_add)
                 
                 # Store in database
                 store_verified_user(
@@ -172,9 +211,9 @@ class VerificationModal(Modal, title="AQW Verification"):
                     role_id
                 )
                 
-                if guild_name in GUILD_ROLES:
+                if matched_guild_key:
                     await interaction.followup.send(
-                        f"✅ Successfully verified! Welcome, **{username}**!\nYou've been assigned the **{role.name}** role based on your guild: **{guild_name}**",
+                        f"✅ Successfully verified! Welcome, **{username}**!\nYou've been assigned the **{guild_role.name if guild_role else 'guild'}** role based on your guild: **{guild_name}**",
                         ephemeral=True
                     )
                 else:
