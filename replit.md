@@ -65,6 +65,8 @@ Users in other guilds receive the fallback role (ID: 1427185190978981949).
 - Added web scraping functionality for AQW character pages
 - Implemented guild-based role assignment system
 - Added SQLite database for verification tracking
+- Fixed persistent view registration to ensure Verify button works after bot restarts
+- Added proper type checking and error handling for guild/member verification
 
 ## User Preferences
 None yet.
