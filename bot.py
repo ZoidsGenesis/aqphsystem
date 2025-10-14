@@ -1144,6 +1144,7 @@ async def on_ready():
     await init_db()
 
     client.add_view(VerificationView())
+    client.add_view(ItemCategoryView())
     client.add_view(CreateTicketView())
     client.add_view(TicketActionsView())
 
