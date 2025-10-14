@@ -4,6 +4,8 @@
 A Discord bot for Adventure Quest PH that automatically verifies users by scraping their AQW character pages and assigning guild-based roles.
 
 ## Features
+
+### Verification System
 - `/setup-panel-verification` slash command to create verification panel
 - Interactive embed with Verify button
 - Modal form to collect AQW username
@@ -18,6 +20,13 @@ A Discord bot for Adventure Quest PH that automatically verifies users by scrapi
 - **Verification logging** - Posts detailed embed to channel 1424962071165931622 with user info and role assigned
 - SQLite database tracking to prevent duplicate verifications (except admins)
 - Error handling for invalid usernames
+
+### Item Categories System
+- `/setup-all-items` slash command to create item browsing panel (Admin only)
+- Interactive embed with category buttons
+- Category buttons: Weapons, Helm, Armor, Cape, Ground, Seasonal
+- Persistent view that works across bot restarts
+- Category-specific responses when buttons are clicked
 
 ## Project Architecture
 - **bot.py**: Main Discord bot implementation
@@ -82,6 +91,8 @@ Users in other guilds receive the fallback role (ID: 1427185190978981949).
 - **Added two-embed verification panel** - Panel displays welcome.gif in top embed and welcome message in bottom embed (October 13, 2025)
 - **Compressed assets for Discord compatibility** - logo.png (5.2MB) and welcome.gif (5.0MB) are under Discord's 8MB limit (October 13, 2025)
 - **Fixed asset deployment** - Updated .gitignore to track compressed assets in version control (October 13, 2025)
+- **Updated welcome gif** - Changed verification panel to use new welcome2_1760447204238.gif (October 14, 2025)
+- **Added Item Categories System** - Created /setup-all-items command with interactive category buttons (Weapons, Helm, Armor, Cape, Ground, Seasonal) (October 14, 2025)
 
 ## User Preferences
 None yet.
