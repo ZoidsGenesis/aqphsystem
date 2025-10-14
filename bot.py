@@ -780,7 +780,7 @@ async def log_and_delete(channel: discord.TextChannel, ticket: dict, completed: 
 @tree.command(name="setup-panel-verification", description="Setup the verification panel (Admin only)")
 @app_commands.checks.has_permissions(administrator=True)
 async def setup_panel(interaction: discord.Interaction):
-    welcome_gif = discord.File("assets/welcome.gif", filename="welcome.gif")
+    welcome_gif = discord.File("attached_assets/welcome2_1760447204238.gif", filename="welcome.gif")
     gif_embed = discord.Embed(color=discord.Color.gold())
     gif_embed.set_image(url="attachment://welcome.gif")
 
