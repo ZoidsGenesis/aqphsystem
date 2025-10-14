@@ -52,6 +52,15 @@ HELPER_ROLE_NAME = "Helper"
 TICKET_LOG_CHANNEL_ID = 1422519093541474334  # Your specified channel for ticket logs
 REFERENCE_CATEGORY_ID = 1426323234093269002  # Reference category for positioning
 
+# Authorized roles that can complete/cancel tickets and award points
+AUTHORIZED_ROLE_IDS = [
+    1426198764519034880,
+    1418230916194500780,
+    1418230677979136080,
+    1424971725891965031,
+    1418235672896078026
+]
+
 PURPOSES = [
     "Ultra Speaker",
     "Ultra Weeklies",
@@ -221,6 +230,12 @@ def slugify(text: str) -> str:
 
 def get_helper_role(guild: discord.Guild) -> Optional[discord.Role]:
     return discord.utils.get(guild.roles, name=HELPER_ROLE_NAME)
+
+def has_authorized_role(member: discord.Member) -> bool:
+    """Check if member has any of the authorized roles"""
+    if not isinstance(member, discord.Member):
+        return False
+    return any(role.id in AUTHORIZED_ROLE_IDS for role in member.roles)
 
 async def get_ticket_log_channel(guild: discord.Guild) -> Optional[discord.TextChannel]:
     try:
@@ -414,10 +429,6 @@ class CreateTicketView(discord.ui.View):
 
     @discord.ui.button(label="Create Ticket", style=discord.ButtonStyle.primary, custom_id="create_ticket_btn")
     async def create_ticket_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if await user_has_open_ticket(interaction.guild.id, interaction.user.id):
-            return await interaction.response.send_message(
-                "You already have an open ticket. Please close it before creating another.", ephemeral=True)
-
         await interaction.response.send_message("Select a purpose for your ticket:",
                                                view=PurposeSelectView(), ephemeral=True)
 
@@ -572,10 +583,13 @@ class TicketActionsView(discord.ui.View):
         ticket = await get_ticket_by_channel(interaction.channel.id)
         if not ticket:
             return await interaction.followup.send("Not a ticket channel.", ephemeral=True)
+        
         is_requester = (ticket["requester_id"] == interaction.user.id)
-        is_mod = interaction.user.guild_permissions.manage_messages
-        if not (is_requester or is_mod):
-            return await interaction.followup.send("Only the requester or mods can cancel.", ephemeral=True)
+        is_authorized = has_authorized_role(interaction.user) if isinstance(interaction.user, discord.Member) else False
+        
+        if not (is_requester or is_authorized):
+            return await interaction.followup.send("Only the requester or authorized roles can cancel.", ephemeral=True)
+        
         await close_ticket(interaction.channel.id, "cancelled")
         await interaction.followup.send("Ticket cancelled. Deleting channel…", ephemeral=True)
         await log_and_delete(interaction.channel, ticket, completed=False, helpers=[], cancelled_by=interaction.user)
@@ -588,9 +602,10 @@ class TicketActionsView(discord.ui.View):
                 return await interaction.response.send_message("This ticket is not open.", ephemeral=True)
 
             is_requester = (ticket["requester_id"] == interaction.user.id)
-            is_mod = interaction.user.guild_permissions.manage_messages
+            is_authorized = has_authorized_role(interaction.user) if isinstance(interaction.user, discord.Member) else False
 
-            if is_requester and not is_mod:
+            # If requester clicks, mark as complete (message only)
+            if is_requester and not is_authorized:
                 await interaction.response.send_message("Please mention all the helpers.", ephemeral=True)
                 try:
                     await interaction.channel.send(
@@ -600,9 +615,11 @@ class TicketActionsView(discord.ui.View):
                     pass
                 return
 
-            if not is_mod:
-                return await interaction.response.send_message("Only mods can complete tickets.", ephemeral=True)
+            # If non-authorized role clicks
+            if not is_authorized:
+                return await interaction.response.send_message("Mention mo mods/admin", ephemeral=True)
 
+            # Authorized role can complete
             channel_id = interaction.channel.id
             now = datetime.utcnow().timestamp()
 
@@ -624,58 +641,69 @@ class TicketActionsView(discord.ui.View):
             except:
                 pass
 
-            guild_members = interaction.guild.members
-            requester_id = ticket["requester_id"]
-            eligible = [m for m in guild_members if not m.bot and m.id != requester_id]
-
-            if not eligible:
-                await interaction.response.send_message("No eligible helpers found.", ephemeral=True)
-                if channel_id in completion_cooldowns:
-                    del completion_cooldowns[channel_id]
-                return
-
-            eligible.sort(key=lambda m: m.display_name.lower())
-            options = [
-                discord.SelectOption(
-                    label=m.display_name[:100],
-                    value=str(m.id),
-                    description=f"ID: {m.id}"
-                ) for m in eligible[:25]
-            ]
-
-            class HelperSelect(discord.ui.Select):
+            # User select with profile pictures
+            class HelperUserSelect(discord.ui.UserSelect):
                 def __init__(self):
-                    super().__init__(placeholder="Select helpers (1-25)", min_values=1, max_values=min(25, len(options)), options=options)
+                    super().__init__(placeholder="Select helpers (type to search)", min_values=1, max_values=25)
 
                 async def callback(self, inter: discord.Interaction):
-                    selected_ids = [int(v) for v in self.values]
-                    await close_ticket(channel_id, "completed")
-
+                    selected_users = self.values
+                    selected_ids = [u.id for u in selected_users]
+                    
+                    # Remove bots and requester from selection
+                    requester_id = ticket["requester_id"]
+                    valid_ids = [uid for uid, u in zip(selected_ids, selected_users) if not u.bot and uid != requester_id]
+                    
+                    if not valid_ids:
+                        return await inter.response.send_message("Please select valid helpers (not bots or requester).", ephemeral=True)
+                    
+                    # Show confirmation buttons
                     purpose = ticket["purpose"]
                     points_each = POINTS.get(purpose, 1)
-
-                    for hid in selected_ids:
-                        await add_points(hid, points_each)
-                    await insert_ticket_helpers(ticket["ticket_id"], selected_ids, points_each)
-
-                    helper_mentions = " ".join([f"<@{hid}>" for hid in selected_ids])
-                    try:
-                        await inter.response.send_message(
-                            f"✅ Ticket completed! {helper_mentions} earned **{points_each}** pts each.",
-                            allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
-                    except:
-                        await inter.channel.send(
-                            f"✅ Ticket completed! {helper_mentions} earned **{points_each}** pts each.",
-                            allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
-
-                    if channel_id in completion_cooldowns:
-                        del completion_cooldowns[channel_id]
-
-                    await log_and_delete(inter.channel, ticket, completed=True, helpers=selected_ids)
+                    helper_mentions = " ".join([f"<@{hid}>" for hid in valid_ids])
+                    
+                    class ConfirmView(discord.ui.View):
+                        def __init__(self):
+                            super().__init__(timeout=60)
+                        
+                        @discord.ui.button(label="Confirm", style=discord.ButtonStyle.success)
+                        async def confirm_button(self, confirm_inter: discord.Interaction, confirm_btn: discord.ui.Button):
+                            await close_ticket(channel_id, "completed")
+                            
+                            for hid in valid_ids:
+                                await add_points(hid, points_each)
+                            await insert_ticket_helpers(ticket["ticket_id"], valid_ids, points_each)
+                            
+                            try:
+                                await confirm_inter.response.send_message(
+                                    f"✅ Ticket completed! {helper_mentions} earned **{points_each}** pts each.",
+                                    allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+                            except:
+                                await confirm_inter.channel.send(
+                                    f"✅ Ticket completed! {helper_mentions} earned **{points_each}** pts each.",
+                                    allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+                            
+                            if channel_id in completion_cooldowns:
+                                del completion_cooldowns[channel_id]
+                            
+                            await log_and_delete(confirm_inter.channel, ticket, completed=True, helpers=valid_ids)
+                        
+                        @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger)
+                        async def cancel_button(self, cancel_inter: discord.Interaction, cancel_btn: discord.ui.Button):
+                            if channel_id in completion_cooldowns:
+                                del completion_cooldowns[channel_id]
+                            await cancel_inter.response.send_message("Ticket completion cancelled.", ephemeral=True)
+                    
+                    confirm_view = ConfirmView()
+                    await inter.response.send_message(
+                        f"Award **{points_each}** pts each to: {helper_mentions}?",
+                        view=confirm_view,
+                        ephemeral=True,
+                        allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
 
             view_select = discord.ui.View(timeout=120)
-            view_select.add_item(HelperSelect())
-            await interaction.response.send_message("Select the helpers who assisted:", view=view_select, ephemeral=True)
+            view_select.add_item(HelperUserSelect())
+            await interaction.response.send_message("Select the helpers who assisted (you can type their names):", view=view_select, ephemeral=True)
 
         except Exception as e:
             import traceback
