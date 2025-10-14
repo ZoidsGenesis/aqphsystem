@@ -1,20 +1,21 @@
 import discord
 from discord import app_commands
 from discord.ui import Button, View, Modal, TextInput
+from discord.ext import commands
 import aiohttp
 from bs4 import BeautifulSoup
+import aiosqlite
 import sqlite3
+import json
 import re
 import os
+from datetime import datetime, date
+from typing import List, Dict, Optional
+from enum import Enum
 
-# Initialize Discord bot with required intents
-intents = discord.Intents.default()
-intents.message_content = True
-intents.members = True
-client = discord.Client(intents=intents)
-tree = app_commands.CommandTree(client)
+# ==================== CONFIGURATION ====================
 
-# Guild to Role ID mapping
+# Verification System Config
 GUILD_ROLES = {
     "SCAR": 1427165973177438239,
     "THRONE": 1427166138923749376,
@@ -40,92 +41,170 @@ GUILD_ROLES = {
     "RESONATE": 1427285946990198785,
 }
 
-# Fallback role for users not in the mapped guilds
 FALLBACK_ROLE_ID = 1427185190978981949
-
-# Verified user role (given to all verified users)
 VERIFIED_ROLE_ID = 1424952278296825980
-
-# Log channel for verification confirmations
 VERIFICATION_LOG_CHANNEL_ID = 1424962071165931622
 
+# Ticket System Config
+POINTS_FILE = "points.json"
+DB_FILE = "bot.db"
+HELPER_ROLE_NAME = "Helper"
+TICKET_LOG_CHANNEL_ID = 1422519093541474334  # Your specified channel for ticket logs
+REFERENCE_CATEGORY_ID = 1350991522513944789  # News category for positioning
 
-# Helper function to normalize guild names for comparison
+PURPOSES = [
+    "Ultra Speaker",
+    "Ultra Weeklies",
+    "Ultra Dailies",
+    "Temple Shrine",
+    "Grim Challenge",
+    "Spamming",
+]
+
+class PurposeName(str, Enum):
+    ultra_speaker = "Ultra Speaker"
+    ultra_weeklies = "Ultra Weeklies"
+    ultra_dailies = "Ultra Dailies"
+    temple_shrine = "Temple Shrine"
+    grim_challenge = "Grim Challenge"
+    spamming = "Spamming"
+
+# Cooldown tracker for ticket completion
+completion_cooldowns: Dict[int, tuple] = {}
+
+# ==================== BOT INITIALIZATION ====================
+
+intents = discord.Intents.default()
+intents.message_content = True
+intents.members = True
+
+ALLOWED_MENTIONS = discord.AllowedMentions(everyone=False, users=True, roles=False, replied_user=False)
+
+client = commands.Bot(command_prefix="!", intents=intents, allowed_mentions=ALLOWED_MENTIONS)
+tree = client.tree
+
+# ==================== POINTS SYSTEM ====================
+
+def load_points() -> Dict[str, int]:
+    if not os.path.exists(POINTS_FILE):
+        data = {p: 1 for p in PURPOSES}
+        with open(POINTS_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        return data
+    with open(POINTS_FILE, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+def save_points(points: Dict[str, int]) -> None:
+    with open(POINTS_FILE, "w", encoding="utf-8") as f:
+        json.dump(points, f, indent=2)
+
+POINTS = load_points()
+
+# ==================== DATABASE FUNCTIONS ====================
+
+async def init_db():
+    async with aiosqlite.connect(DB_FILE) as db:
+        # Verification tables
+        await db.execute('''
+            CREATE TABLE IF NOT EXISTS verified_users (
+                user_id INTEGER PRIMARY KEY,
+                username TEXT,
+                aqw_username TEXT,
+                guild_name TEXT,
+                role_id INTEGER,
+                verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+        
+        # Ticket system tables
+        await db.executescript("""
+            CREATE TABLE IF NOT EXISTS helper_points (
+                user_id INTEGER PRIMARY KEY,
+                points  INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS tickets (
+                ticket_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+                channel_id     INTEGER UNIQUE,
+                guild_id       INTEGER,
+                requester_id   INTEGER,
+                requester_name TEXT,
+                purpose        TEXT,
+                ign            TEXT,
+                server         TEXT,
+                room           TEXT,
+                opened_at      TEXT,
+                closed_at      TEXT,
+                status         TEXT CHECK (status IN ('open','completed','cancelled')) NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS ticket_helpers (
+                ticket_id      INTEGER,
+                helper_id      INTEGER,
+                points_awarded INTEGER,
+                PRIMARY KEY (ticket_id, helper_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS config (
+                key   TEXT PRIMARY KEY,
+                value TEXT
+            );
+        """)
+
+        # Migration: Add category_id and description columns if they don't exist
+        async with db.execute("PRAGMA table_info(tickets)") as cursor:
+            columns = await cursor.fetchall()
+            column_names = [col[1] for col in columns]
+
+            if 'category_id' not in column_names:
+                await db.execute("ALTER TABLE tickets ADD COLUMN category_id INTEGER")
+                print("Migration: Added category_id column to tickets table")
+
+            if 'description' not in column_names:
+                await db.execute("ALTER TABLE tickets ADD COLUMN description TEXT")
+                print("Migration: Added description column to tickets table")
+
+        await db.commit()
+
+# ==================== VERIFICATION SYSTEM FUNCTIONS ====================
+
 def normalize_guild_name(guild_name):
-    """Normalize guild name: lowercase and remove extra spaces"""
     if not guild_name:
         return ""
-    # Convert to lowercase and replace multiple spaces with single space
     return ' '.join(guild_name.lower().split())
 
-
-# Database initialization
-def init_db():
-    conn = sqlite3.connect('bot.db')
-    cursor = conn.cursor()
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS verified_users (
-            user_id INTEGER PRIMARY KEY,
-            username TEXT,
-            aqw_username TEXT,
-            guild_name TEXT,
-            role_id INTEGER,
-            verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    ''')
-    conn.commit()
-    conn.close()
-
-
-# Check if user is already verified
 def is_user_verified(user_id):
-    conn = sqlite3.connect('bot.db')
+    conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
-    cursor.execute('SELECT * FROM verified_users WHERE user_id = ?',
-                   (user_id, ))
+    cursor.execute('SELECT * FROM verified_users WHERE user_id = ?', (user_id,))
     result = cursor.fetchone()
     conn.close()
     return result is not None
 
-
-# Store verified user in database
 def store_verified_user(user_id, username, aqw_username, guild_name, role_id):
-    conn = sqlite3.connect('bot.db')
+    conn = sqlite3.connect(DB_FILE)
     cursor = conn.cursor()
     cursor.execute(
-        '''
-        INSERT OR REPLACE INTO verified_users (user_id, username, aqw_username, guild_name, role_id)
-        VALUES (?, ?, ?, ?, ?)
-    ''', (user_id, username, aqw_username, guild_name, role_id))
+        'INSERT OR REPLACE INTO verified_users (user_id, username, aqw_username, guild_name, role_id) VALUES (?, ?, ?, ?, ?)',
+        (user_id, username, aqw_username, guild_name, role_id))
     conn.commit()
     conn.close()
 
-
-# Scrape AQW character page to get guild information
 async def get_guild_from_aqw(username):
     url = f"https://account.aq.com/CharPage?id={username}"
-
     try:
         async with aiohttp.ClientSession() as session:
-            async with session.get(
-                    url, timeout=aiohttp.ClientTimeout(total=10)) as response:
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as response:
                 if response.status == 200:
                     html = await response.text()
-
-                    # Check if character not found
                     if "Not Found!" in html or "Character not found" in html:
                         return None
-
-                    # Look for guild= pattern in the page source (captures full multi-word guild names)
                     guild_match = re.search(r'guild=([^&"\']+)', html)
                     if guild_match:
                         guild_name = guild_match.group(1)
-                        # URL decode if needed
                         guild_name = guild_name.replace('%20', ' ')
-                        # Strip any trailing whitespace
                         guild_name = guild_name.strip()
                         return guild_name
-
                     return "No Guild"
                 else:
                     return None
@@ -133,43 +212,117 @@ async def get_guild_from_aqw(username):
         print(f"Error scraping AQW page: {e}")
         return None
 
+# ==================== TICKET SYSTEM FUNCTIONS ====================
 
-# Modal for AQW username input
+def slugify(text: str) -> str:
+    text = text.lower()
+    text = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
+    return text[:80] if text else "ticket"
+
+def get_helper_role(guild: discord.Guild) -> Optional[discord.Role]:
+    return discord.utils.get(guild.roles, name=HELPER_ROLE_NAME)
+
+async def get_ticket_log_channel(guild: discord.Guild) -> Optional[discord.TextChannel]:
+    try:
+        channel = guild.get_channel(TICKET_LOG_CHANNEL_ID)
+        if channel is None:
+            channel = await guild.fetch_channel(TICKET_LOG_CHANNEL_ID)
+        return channel
+    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+        return None
+
+async def insert_ticket(channel_id: int, guild_id: int, requester_id: int, requester_name: str,
+                       purpose: str, ign: str, server: str, room: str,
+                       category_id: Optional[int] = None, description: str = ""):
+    async with aiosqlite.connect(DB_FILE) as db:
+        await db.execute(
+            "INSERT INTO tickets (channel_id,category_id,guild_id,requester_id,requester_name,purpose,ign,server,room,description,opened_at,status) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (channel_id, category_id, guild_id, requester_id, requester_name, purpose, ign, server, room, description,
+             datetime.utcnow().isoformat(), "open"))
+        await db.commit()
+
+async def get_ticket_by_channel(channel_id: int) -> Optional[dict]:
+    async with aiosqlite.connect(DB_FILE) as db:
+        async with db.execute(
+                "SELECT ticket_id,category_id,guild_id,requester_id,requester_name,purpose,ign,server,room,description,opened_at,closed_at,status "
+                "FROM tickets WHERE channel_id=?", (channel_id,)) as cur:
+            row = await cur.fetchone()
+    if not row:
+        return None
+    keys = ["ticket_id", "category_id", "guild_id", "requester_id", "requester_name", "purpose", 
+            "ign", "server", "room", "description", "opened_at", "closed_at", "status"]
+    return dict(zip(keys, row))
+
+async def close_ticket(channel_id: int, status: str):
+    async with aiosqlite.connect(DB_FILE) as db:
+        await db.execute("UPDATE tickets SET status=?, closed_at=? WHERE channel_id=?",
+                        (status, datetime.utcnow().isoformat(), channel_id))
+        await db.commit()
+
+async def add_points(user_id: int, points: int):
+    async with aiosqlite.connect(DB_FILE) as db:
+        await db.execute(
+            "INSERT INTO helper_points (user_id, points) VALUES (?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET points = points + excluded.points",
+            (user_id, points))
+        await db.commit()
+
+async def insert_ticket_helpers(ticket_id: int, helpers: List[int], points_each: int):
+    async with aiosqlite.connect(DB_FILE) as db:
+        for h in set(helpers):
+            await db.execute(
+                "INSERT OR REPLACE INTO ticket_helpers (ticket_id, helper_id, points_awarded) VALUES (?,?,?)",
+                (ticket_id, h, points_each))
+        await db.commit()
+
+async def user_has_open_ticket(guild_id: int, user_id: int) -> bool:
+    async with aiosqlite.connect(DB_FILE) as db:
+        async with db.execute(
+                "SELECT channel_id FROM tickets WHERE guild_id=? AND requester_id=? AND status='open' LIMIT 1",
+                (guild_id, user_id)) as cur:
+            row = await cur.fetchone()
+    
+    if not row:
+        return False
+    
+    channel_id = row[0]
+    try:
+        ch = client.get_channel(channel_id)
+        if ch is None:
+            ch = await client.fetch_channel(channel_id)
+    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+        await close_ticket(channel_id, "cancelled")
+        return False
+    
+    return True
+
+# ==================== VERIFICATION UI ====================
+
 class VerificationModal(Modal, title="AQW Verification"):
-    aqw_username = TextInput(label="AQW Username",
-                             placeholder="Enter your AQW character name...",
-                             required=True,
-                             max_length=50)
+    aqw_username = TextInput(label="AQW Username", placeholder="Enter your AQW character name...",
+                             required=True, max_length=50)
 
     async def on_submit(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
-
         username = self.aqw_username.value.strip()
 
-        # Check if user is admin (admins can verify unlimited times)
         is_admin = False
         if isinstance(interaction.user, discord.Member):
             is_admin = interaction.user.guild_permissions.administrator
 
-        # Check if already verified (skip for admins)
         if not is_admin and is_user_verified(interaction.user.id):
-            await interaction.followup.send("You have already been verified!",
-                                            ephemeral=True)
+            await interaction.followup.send("You have already been verified!", ephemeral=True)
             return
 
-        # Scrape AQW character page
         guild_name = await get_guild_from_aqw(username)
 
         if guild_name is None:
             await interaction.followup.send(
-                "Couldn't find character, please verify again and put your real username.",
-                ephemeral=True)
+                "Couldn't find character, please verify again and put your real username.", ephemeral=True)
             return
 
-        # Normalize the scraped guild name for matching
         normalized_scraped_guild = normalize_guild_name(guild_name)
-
-        # Find matching guild role (case-insensitive, space-normalized)
         role_id = FALLBACK_ROLE_ID
         matched_guild_key = None
 
@@ -179,86 +332,52 @@ class VerificationModal(Modal, title="AQW Verification"):
                 matched_guild_key = guild_key
                 break
 
-        # Assign the role
         try:
             if not interaction.guild:
-                await interaction.followup.send(
-                    "❌ This command can only be used in a server.",
-                    ephemeral=True)
+                await interaction.followup.send("❌ This command can only be used in a server.", ephemeral=True)
                 return
 
             if not isinstance(interaction.user, discord.Member):
-                await interaction.followup.send(
-                    "❌ Unable to assign roles. Please try again.",
-                    ephemeral=True)
+                await interaction.followup.send("❌ Unable to assign roles. Please try again.", ephemeral=True)
                 return
 
-            # Get guild role
             guild_role = interaction.guild.get_role(role_id)
-
-            # Get verified role (given to all verified users)
             verified_role = interaction.guild.get_role(VERIFIED_ROLE_ID)
 
-            # Collect roles to assign
             roles_to_add = []
             if guild_role:
                 roles_to_add.append(guild_role)
             if verified_role:
                 roles_to_add.append(verified_role)
 
-            # Assign all roles at once
             if roles_to_add:
                 await interaction.user.add_roles(*roles_to_add)
+                store_verified_user(interaction.user.id, str(interaction.user), username, guild_name, role_id)
 
-                # Store in database
-                store_verified_user(interaction.user.id, str(interaction.user),
-                                    username, guild_name, role_id)
-
-                # Change user's nickname to AQW username
                 try:
                     await interaction.user.edit(nick=username)
                 except discord.Forbidden:
-                    print(
-                        f"Cannot change nickname for {interaction.user} - insufficient permissions"
-                    )
+                    print(f"Cannot change nickname for {interaction.user} - insufficient permissions")
                 except Exception as e:
                     print(f"Error changing nickname: {e}")
 
-                # Send verification log to log channel
                 try:
-                    log_channel = interaction.guild.get_channel(
-                        VERIFICATION_LOG_CHANNEL_ID)
+                    log_channel = interaction.guild.get_channel(VERIFICATION_LOG_CHANNEL_ID)
                     if log_channel and hasattr(log_channel, 'send'):
-                        # Create logo file attachment
-                        logo_file = discord.File("assets/logo.png",
-                                                 filename="logo.png")
+                        logo_file = discord.File("assets/logo.png", filename="logo.png")
+                        log_embed = discord.Embed(title="**Verification Complete**", color=discord.Color.green())
+                        log_embed.add_field(name="**Verified User:**", value=f"{interaction.user.mention}", inline=False)
+                        log_embed.add_field(name="**AQW Username:**", value=username, inline=False)
+                        log_embed.add_field(name="**User:**", value=interaction.user.mention, inline=False)
 
-                        log_embed = discord.Embed(
-                            title="**Verification Complete**",
-                            color=discord.Color.green())
-                        log_embed.add_field(
-                            name="**Verified User:**",
-                            value=f"{interaction.user.mention}",
-                            inline=False)
-                        log_embed.add_field(name="**AQW Username:**",
-                                            value=username,
-                                            inline=False)
-                        log_embed.add_field(name="**User:**",
-                                            value=interaction.user.mention,
-                                            inline=False)
-
-                        # Build role added text with both guild role and verified role
                         roles_text = ""
                         if guild_role:
                             roles_text += f"{guild_role.mention}\n"
                         if verified_role:
                             roles_text += f"{verified_role.mention}"
 
-                        log_embed.add_field(name="**Role Added:**",
-                                            value=roles_text or "Unknown Role",
-                                            inline=False)
+                        log_embed.add_field(name="**Role Added:**", value=roles_text or "Unknown Role", inline=False)
                         log_embed.set_thumbnail(url="attachment://logo.png")
-
                         await log_channel.send(file=logo_file, embed=log_embed)
                 except Exception as e:
                     print(f"Error sending verification log: {e}")
@@ -276,95 +395,718 @@ class VerificationModal(Modal, title="AQW Verification"):
                     f"⚠️ Role not found on this server. Please contact an administrator.\nGuild detected: **{guild_name}**",
                     ephemeral=True)
         except Exception as e:
-            await interaction.followup.send(
-                f"❌ Error assigning role: {str(e)}", ephemeral=True)
+            await interaction.followup.send(f"❌ Error assigning role: {str(e)}", ephemeral=True)
 
-
-# View with Verify button
 class VerificationView(View):
-
     def __init__(self):
         super().__init__(timeout=None)
 
-    @discord.ui.button(label="Verify",
-                       style=discord.ButtonStyle.primary,
-                       custom_id="verify_button")
-    async def verify_button(self, interaction: discord.Interaction,
-                            button: Button):
+    @discord.ui.button(label="Verify", style=discord.ButtonStyle.primary, custom_id="verify_button")
+    async def verify_button(self, interaction: discord.Interaction, button: Button):
         modal = VerificationModal()
         await interaction.response.send_modal(modal)
 
+# ==================== TICKET SYSTEM UI ====================
 
-# Slash command to setup verification panel
-@tree.command(name="setup-panel-verification",
-              description="Setup the verification panel (Admin only)")
+class CreateTicketView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Create Ticket", style=discord.ButtonStyle.primary, custom_id="create_ticket_btn")
+    async def create_ticket_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if await user_has_open_ticket(interaction.guild.id, interaction.user.id):
+            return await interaction.response.send_message(
+                "You already have an open ticket. Please close it before creating another.", ephemeral=True)
+
+        await interaction.response.send_message("Select a purpose for your ticket:",
+                                               view=PurposeSelectView(), ephemeral=True)
+
+class PurposeSelect(discord.ui.Select):
+    def __init__(self):
+        options = [discord.SelectOption(label=p, value=p) for p in PURPOSES]
+        super().__init__(placeholder="Choose purpose…", min_values=1, max_values=1,
+                        options=options, custom_id="purpose_select")
+
+    async def callback(self, interaction: discord.Interaction):
+        chosen = self.values[0]
+        try:
+            await interaction.response.send_modal(TicketDetailsModal(chosen))
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            if interaction.response.is_done():
+                await interaction.followup.send(f"Error opening form: `{e}`", ephemeral=True)
+            else:
+                await interaction.response.send_message(f"Error opening form: `{e}`", ephemeral=True)
+
+class PurposeSelectView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=120)
+        self.add_item(PurposeSelect())
+
+class TicketDetailsModal(discord.ui.Modal, title="Enter Ticket Details"):
+    def __init__(self, purpose: str):
+        super().__init__()
+        self.purpose = purpose
+        self.ign = discord.ui.TextInput(label="IGN", placeholder="Your in-game name", max_length=64, required=True)
+        self.server = discord.ui.TextInput(label="Server", placeholder="e.g., Artix, Twilly…", max_length=64, required=True)
+        self.room = discord.ui.TextInput(
+            label="Rooms",
+            placeholder="One per line, e.g.\nultranulgath-1022\nultranulgath-1023",
+            style=discord.TextStyle.long,
+            max_length=1000,
+            required=True)
+        self.description = discord.ui.TextInput(
+            label="Description",
+            placeholder="Describe your issue or request...",
+            style=discord.TextStyle.long,
+            max_length=1000,
+            required=False)
+        self.add_item(self.ign)
+        self.add_item(self.server)
+        self.add_item(self.room)
+        self.add_item(self.description)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+
+        guild = interaction.guild
+        helper_role = get_helper_role(guild)
+        if helper_role is None:
+            return await interaction.followup.send(
+                f"I couldn't find a role named `{HELPER_ROLE_NAME}`. Please create it, then try again.", ephemeral=True)
+
+        ign = self.ign.value.strip()
+        server = self.server.value.strip()
+        room = self.room.value.strip()
+        description = self.description.value.strip()
+        room_display = f"```\n{room}\n```" if "\n" in room else f"`{room}`"
+
+        chan_name = f"{slugify(self.purpose)}-{slugify(interaction.user.name)}"
+        bot_member = guild.get_member(client.user.id)
+
+        overwrites = {
+            guild.default_role: discord.PermissionOverwrite(view_channel=False),
+            helper_role: discord.PermissionOverwrite(view_channel=True, read_message_history=True, send_messages=True),
+            interaction.user: discord.PermissionOverwrite(view_channel=True, read_message_history=True, send_messages=True),
+        }
+        if bot_member:
+            overwrites[bot_member] = discord.PermissionOverwrite(
+                view_channel=True, read_message_history=True, send_messages=True,
+                embed_links=True, attach_files=True, manage_messages=True,
+                manage_channels=True, mention_everyone=True)
+
+        category_name = f"Tickets - {self.purpose}"
+        position = None
+
+        try:
+            reference_category = guild.get_channel(REFERENCE_CATEGORY_ID)
+            if reference_category is None:
+                reference_category = await guild.fetch_channel(REFERENCE_CATEGORY_ID)
+            if reference_category and isinstance(reference_category, discord.CategoryChannel):
+                position = reference_category.position
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            pass
+
+        category = None
+        try:
+            category = await guild.create_category(name=category_name, overwrites=overwrites,
+                                                  position=position,
+                                                  reason=f"Ticket category created for {interaction.user}")
+        except discord.Forbidden:
+            return await interaction.followup.send("I don't have permission to create categories.", ephemeral=True)
+        except discord.HTTPException as e:
+            return await interaction.followup.send(f"Failed to create category: {e}", ephemeral=True)
+
+        try:
+            channel = await guild.create_text_channel(chan_name, category=category, reason="Ticket created")
+        except discord.Forbidden:
+            if category:
+                try:
+                    await category.delete(reason="Channel creation failed")
+                except:
+                    pass
+            return await interaction.followup.send("I don't have permission to create channels.", ephemeral=True)
+
+        await insert_ticket(channel.id, guild.id, interaction.user.id, str(interaction.user),
+                          self.purpose, ign, server, room, category.id if category else None, description)
+
+        embed = discord.Embed(
+            title=f"Ticket — {self.purpose}",
+            color=discord.Color.blurple(),
+            description=(f"**Requester:** {interaction.user.mention}\n"
+                        f"**IGN:** `{ign}`\n"
+                        f"**Server:** `{server}`\n"
+                        f"**Room(s):** {room_display}\n"
+                        f"**Description:** {description}\n\n"
+                        f"Helpers with the `{HELPER_ROLE_NAME}` role can join here to assist.\n"
+                        f"Mods: use **Complete Ticket** to award points."))
+
+        view = TicketActionsView()
+        allowed_once = discord.AllowedMentions(everyone=False, users=False, roles=[helper_role])
+
+        try:
+            await channel.send(content=helper_role.mention, embed=embed, view=view, allowed_mentions=allowed_once)
+        except discord.Forbidden:
+            txt = (f"{helper_role.mention}\n"
+                  f"**Ticket — {self.purpose}**\n"
+                  f"Requester: {interaction.user.mention}\n"
+                  f"IGN: `{ign}`\nServer: `{server}`\nRoom(s): {room_display}\n"
+                  f"Description: {description}\n\n"
+                  f"Helpers with the `{HELPER_ROLE_NAME}` role can join here to assist.\n"
+                  f"Mods: use **Complete Ticket** to award points.")
+            await channel.send(content=txt, view=view, allowed_mentions=allowed_once)
+        except Exception as e:
+            await interaction.followup.send(f"Couldn't post in the ticket channel: `{e}`", ephemeral=True)
+            return
+
+        await interaction.followup.send(f"Your ticket is created: {channel.mention}", ephemeral=True)
+
+class TicketActionsView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary, custom_id="ticket_cancel_btn")
+    async def cancel_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer(ephemeral=True)
+        ticket = await get_ticket_by_channel(interaction.channel.id)
+        if not ticket:
+            return await interaction.followup.send("Not a ticket channel.", ephemeral=True)
+        is_requester = (ticket["requester_id"] == interaction.user.id)
+        is_mod = interaction.user.guild_permissions.manage_messages
+        if not (is_requester or is_mod):
+            return await interaction.followup.send("Only the requester or mods can cancel.", ephemeral=True)
+        await close_ticket(interaction.channel.id, "cancelled")
+        await interaction.followup.send("Ticket cancelled. Deleting channel…", ephemeral=True)
+        await log_and_delete(interaction.channel, ticket, completed=False, helpers=[], cancelled_by=interaction.user)
+
+    @discord.ui.button(label="Complete Ticket", style=discord.ButtonStyle.success, custom_id="ticket_complete_btn")
+    async def complete_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            ticket = await get_ticket_by_channel(interaction.channel.id)
+            if not ticket or ticket["status"] != "open":
+                return await interaction.response.send_message("This ticket is not open.", ephemeral=True)
+
+            is_requester = (ticket["requester_id"] == interaction.user.id)
+            is_mod = interaction.user.guild_permissions.manage_messages
+
+            if is_requester and not is_mod:
+                await interaction.response.send_message("Please mention all the helpers.", ephemeral=True)
+                try:
+                    await interaction.channel.send(
+                        "✅ **This ticket is marked as complete by the requester, wait for mod/admin to finalize this ticket.**",
+                        allowed_mentions=discord.AllowedMentions(users=False, roles=False, everyone=False))
+                except:
+                    pass
+                return
+
+            if not is_mod:
+                return await interaction.response.send_message("Only mods can complete tickets.", ephemeral=True)
+
+            channel_id = interaction.channel.id
+            now = datetime.utcnow().timestamp()
+
+            if channel_id in completion_cooldowns:
+                other_user_id, cooldown_time = completion_cooldowns[channel_id]
+                if now - cooldown_time < 60:
+                    time_left = int(60 - (now - cooldown_time))
+                    other_user = f"<@{other_user_id}>"
+                    return await interaction.response.send_message(
+                        f"{other_user} is already completing this ticket. Please wait {time_left} seconds.",
+                        ephemeral=True)
+
+            completion_cooldowns[channel_id] = (interaction.user.id, now)
+
+            try:
+                await interaction.channel.send(
+                    f"🔄 {interaction.user.mention} has initiated ticket completion. Finalizing selection...",
+                    allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+            except:
+                pass
+
+            guild_members = interaction.guild.members
+            requester_id = ticket["requester_id"]
+            eligible = [m for m in guild_members if not m.bot and m.id != requester_id]
+
+            if not eligible:
+                await interaction.response.send_message("No eligible helpers found.", ephemeral=True)
+                if channel_id in completion_cooldowns:
+                    del completion_cooldowns[channel_id]
+                return
+
+            eligible.sort(key=lambda m: m.display_name.lower())
+            options = [
+                discord.SelectOption(
+                    label=m.display_name[:100],
+                    value=str(m.id),
+                    description=f"ID: {m.id}"
+                ) for m in eligible[:25]
+            ]
+
+            class HelperSelect(discord.ui.Select):
+                def __init__(self):
+                    super().__init__(placeholder="Select helpers (1-25)", min_values=1, max_values=min(25, len(options)), options=options)
+
+                async def callback(self, inter: discord.Interaction):
+                    selected_ids = [int(v) for v in self.values]
+                    await close_ticket(channel_id, "completed")
+
+                    purpose = ticket["purpose"]
+                    points_each = POINTS.get(purpose, 1)
+
+                    for hid in selected_ids:
+                        await add_points(hid, points_each)
+                    await insert_ticket_helpers(ticket["ticket_id"], selected_ids, points_each)
+
+                    helper_mentions = " ".join([f"<@{hid}>" for hid in selected_ids])
+                    try:
+                        await inter.response.send_message(
+                            f"✅ Ticket completed! {helper_mentions} earned **{points_each}** pts each.",
+                            allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+                    except:
+                        await inter.channel.send(
+                            f"✅ Ticket completed! {helper_mentions} earned **{points_each}** pts each.",
+                            allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+
+                    if channel_id in completion_cooldowns:
+                        del completion_cooldowns[channel_id]
+
+                    await log_and_delete(inter.channel, ticket, completed=True, helpers=selected_ids)
+
+            view_select = discord.ui.View(timeout=120)
+            view_select.add_item(HelperSelect())
+            await interaction.response.send_message("Select the helpers who assisted:", view=view_select, ephemeral=True)
+
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            await interaction.response.send_message(f"Error: {e}", ephemeral=True)
+            if interaction.channel.id in completion_cooldowns:
+                del completion_cooldowns[interaction.channel.id]
+
+async def log_and_delete(channel: discord.TextChannel, ticket: dict, completed: bool,
+                        helpers: List[int], cancelled_by: Optional[discord.User] = None):
+    guild = channel.guild
+    modlog = await get_ticket_log_channel(guild)
+
+    if modlog:
+        try:
+            color = discord.Color.green() if completed else discord.Color.orange()
+            title = "Ticket Completed" if completed else "Ticket Cancelled"
+            embed = discord.Embed(title=title, color=color, timestamp=datetime.utcnow())
+
+            requester = guild.get_member(ticket["requester_id"])
+            embed.add_field(name="Requester",
+                          value=f"{requester.mention if requester else 'Unknown'} (`{ticket['requester_id']}`)",
+                          inline=False)
+            embed.add_field(name="Purpose", value=ticket["purpose"], inline=True)
+            embed.add_field(name="IGN", value=ticket["ign"], inline=True)
+            embed.add_field(name="Server", value=ticket["server"], inline=True)
+
+            room_val = ticket.get("room", "N/A")
+            if len(room_val) > 1024:
+                room_lines = room_val.split('\n')
+                room_val = '\n'.join(room_lines[:20])
+                if len(room_lines) > 20:
+                    room_val += f"\n... ({len(room_lines)-20} more)"
+            embed.add_field(name="Room(s)", value=room_val[:1024], inline=False)
+
+            desc_val = ticket.get("description", "")
+            if desc_val:
+                embed.add_field(name="Description", value=desc_val[:1024], inline=False)
+
+            if completed and helpers:
+                purpose = ticket["purpose"]
+                points = POINTS.get(purpose, 1)
+                helper_mentions = ", ".join([f"<@{hid}>" for hid in helpers])
+                embed.add_field(name="Helpers", value=helper_mentions, inline=False)
+                embed.add_field(name="Points Awarded", value=f"{points} each", inline=True)
+            elif cancelled_by:
+                embed.add_field(name="Cancelled By", value=cancelled_by.mention, inline=False)
+
+            await modlog.send(embed=embed, allowed_mentions=discord.AllowedMentions(users=False, roles=False, everyone=False))
+        except Exception as e:
+            print(f"Error sending log to modlog: {e}")
+
+    try:
+        await channel.delete(reason="Ticket closed")
+    except discord.Forbidden:
+        overwrites = channel.overwrites
+        overwrites[channel.guild.default_role] = discord.PermissionOverwrite(view_channel=False, send_messages=False)
+        await channel.edit(overwrites=overwrites, reason="Closing ticket (no delete perms)")
+
+    category_id = ticket.get('category_id')
+    if category_id:
+        try:
+            category = guild.get_channel(category_id)
+            if category is None:
+                category = await guild.fetch_channel(category_id)
+            if category and isinstance(category, discord.CategoryChannel):
+                await category.delete(reason="Ticket category cleanup")
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException) as e:
+            print(f"Failed to delete category {category_id}: {e}")
+
+# ==================== SLASH COMMANDS ====================
+
+# Verification Commands
+@tree.command(name="setup-panel-verification", description="Setup the verification panel (Admin only)")
 @app_commands.checks.has_permissions(administrator=True)
 async def setup_panel(interaction: discord.Interaction):
-    # Create file objects for attachments
     welcome_gif = discord.File("assets/welcome.gif", filename="welcome.gif")
-
-    # First embed - displays the GIF only
     gif_embed = discord.Embed(color=discord.Color.gold())
     gif_embed.set_image(url="attachment://welcome.gif")
 
-    # Second embed - displays the welcome message
     welcome_embed = discord.Embed(
         title="Welcome to Adventure Quest PH!",
-        description=
-        ("We're thrilled to have you join our tambayan! ❤️\n\n"
-         "Please take a moment to:\n"
-         "🔹 Read the **Server Rules** at <#1418243159221076059>\n"
-         "🔹 Connect your AQW username by clicking Verify\n"
-         "🔹 Pick your **Roles** to access private channels at <#1418243800668569601>\n"
-         "🔹 Join us in events, raids, and quests ⚔️\n"
-         "🔹 Most importantly—have fun and enjoy the game! 🎮\n"
-         "🔹 We live, we eat, we grind, and we never sleep. Battle on!"),
+        description=(
+            "We're thrilled to have you join our tambayan! ❤️\n\n"
+            "Please take a moment to:\n"
+            "🔹 Read the **Server Rules** at <#1418243159221076059>\n"
+            "🔹 Connect your AQW username by clicking Verify\n"
+            "🔹 Pick your **Roles** to access private channels at <#1418243800668569601>\n"
+            "🔹 Join us in events, raids, and quests ⚔️\n"
+            "🔹 Most importantly—have fun and enjoy the game! 🎮\n"
+            "🔹 We live, we eat, we grind, and we never sleep. Battle on!"),
         color=discord.Color.gold())
 
-    # Create the view with the Verify button
     view = VerificationView()
 
-    # Send both embeds with the button
     if interaction.channel and hasattr(interaction.channel, 'send'):
-        await interaction.channel.send(file=welcome_gif,
-                                       embeds=[gif_embed, welcome_embed],
-                                       view=view)
-        await interaction.response.send_message(
-            "✅ Verification panel created!", ephemeral=True)
+        await interaction.channel.send(file=welcome_gif, embeds=[gif_embed, welcome_embed], view=view)
+        await interaction.response.send_message("✅ Verification panel created!", ephemeral=True)
     else:
-        await interaction.response.send_message(
-            "❌ Cannot send messages in this channel.", ephemeral=True)
+        await interaction.response.send_message("❌ Cannot send messages in this channel.", ephemeral=True)
 
+# Ticket Commands
+@tree.command(name="setup_ticket_panel", description="Post the Create Ticket panel here (mods only).")
+@app_commands.checks.has_permissions(manage_messages=True)
+async def setup_ticket_panel(interaction: discord.Interaction):
+    embed = discord.Embed(
+        title="Need Help? Create a Ticket",
+        description=(
+            "Click **Create Ticket** to start.\n"
+            "You'll choose a purpose, then enter your IGN / Server / Room.\n"
+            f"Ticket channels are visible to the `{HELPER_ROLE_NAME}` role and your account."),
+        color=0x520a05)
+    embed.set_thumbnail(url="https://i.imgur.com/9i0XBte.png")
 
-# Error handler for permission issues
-@setup_panel.error
-async def setup_panel_error(interaction: discord.Interaction,
-                            error: app_commands.AppCommandError):
-    if isinstance(error, app_commands.errors.MissingPermissions):
-        await interaction.response.send_message(
-            "❌ You need Administrator permissions to use this command.",
-            ephemeral=True)
+    await interaction.channel.send(embed=embed, view=CreateTicketView())
+    await interaction.response.send_message("Ticket panel created successfully!", ephemeral=True)
 
+@tree.command(name="leaderboard", description="Show top 20 helpers and top 5 requesters by points.")
+async def leaderboard(interaction: discord.Interaction):
+    async with aiosqlite.connect(DB_FILE) as db:
+        async with db.execute(
+                "SELECT user_id, points FROM helper_points WHERE points > 0 ORDER BY points DESC LIMIT 20") as cur:
+            helper_rows = await cur.fetchall()
 
-# Bot ready event
+        async with db.execute("""
+            SELECT requester_id, COUNT(*) as ticket_count
+            FROM tickets
+            GROUP BY requester_id
+            ORDER BY ticket_count DESC
+            LIMIT 5
+        """) as cur:
+            requester_rows = await cur.fetchall()
+
+    if not helper_rows and not requester_rows:
+        return await interaction.response.send_message("No stats available yet.", ephemeral=True)
+
+    embed = discord.Embed(title="Leaderboard", color=discord.Color.gold())
+
+    if helper_rows:
+        lines = [f"**#{i}** <@{uid}> — **{pts}** pts" for i, (uid, pts) in enumerate(helper_rows, start=1)]
+        embed.add_field(name="🏆 Top 20 Helpers", value="\n".join(lines), inline=False)
+
+    if requester_rows:
+        lines = [f"**#{i}** <@{uid}> — **{count}** ticket{'s' if count != 1 else ''}"
+                for i, (uid, count) in enumerate(requester_rows, start=1)]
+        embed.add_field(name="📋 Top 5 Requesters", value="\n".join(lines), inline=False)
+
+    await interaction.response.send_message(embed=embed)
+
+@tree.command(name="mystats", description="See your detailed helper and requester profile.")
+async def mystats(interaction: discord.Interaction):
+    uid = interaction.user.id
+
+    async with aiosqlite.connect(DB_FILE) as db:
+        async with db.execute("SELECT points FROM helper_points WHERE user_id=?", (uid,)) as cur:
+            row = await cur.fetchone()
+        pts = int(row[0]) if row else 0
+
+        async with db.execute("SELECT COUNT(*) FROM helper_points WHERE points > ?", (pts,)) as cur:
+            higher = (await cur.fetchone())[0]
+        rank = higher + 1 if pts > 0 else None
+
+        async with db.execute("""
+            SELECT COUNT(DISTINCT th.ticket_id)
+            FROM ticket_helpers th
+            JOIN tickets t ON t.ticket_id = th.ticket_id
+            WHERE th.helper_id = ? AND t.status='completed'
+        """, (uid,)) as cur:
+            helped = int((await cur.fetchone())[0] or 0)
+
+        async with db.execute("SELECT COUNT(*) FROM tickets WHERE requester_id=?", (uid,)) as cur:
+            created = int((await cur.fetchone())[0] or 0)
+
+        async with db.execute("SELECT COUNT(*) FROM tickets WHERE status='completed'") as cur:
+            total_tickets = int((await cur.fetchone())[0] or 0)
+
+        async with db.execute("""
+            SELECT t.purpose,
+                   COUNT(DISTINCT th.ticket_id) AS joined,
+                   COALESCE(SUM(th.points_awarded),0) AS pts
+            FROM ticket_helpers th
+            JOIN tickets t ON t.ticket_id = th.ticket_id
+            WHERE th.helper_id = ? AND t.status='completed'
+            GROUP BY t.purpose
+            ORDER BY joined DESC, pts DESC
+        """, (uid,)) as cur:
+            purpose_rows = await cur.fetchall()
+
+        async with db.execute(
+                "SELECT purpose, COUNT(*) FROM tickets WHERE status='completed' GROUP BY purpose") as cur:
+            totals = await cur.fetchall()
+        total_by_purpose = {p: c for (p, c) in totals}
+
+        async with db.execute("""
+            SELECT purpose, COUNT(*) as count
+            FROM tickets
+            WHERE requester_id = ?
+            GROUP BY purpose
+            ORDER BY count DESC
+        """, (uid,)) as cur:
+            requester_rows = await cur.fetchall()
+
+    if pts == 0 and helped == 0 and created == 0:
+        return await interaction.response.send_message("**Start helping or create a ticket to see your stats!**",
+                                                      ephemeral=True)
+
+    user = interaction.user
+    embed = discord.Embed(title="My Stats", color=discord.Color.teal(), timestamp=datetime.utcnow())
+    embed.set_author(name=user.display_name,
+                    icon_url=user.display_avatar.url if user.display_avatar else discord.Embed.Empty)
+    embed.set_thumbnail(url=user.display_avatar.url if user.display_avatar else discord.Embed.Empty)
+
+    points_text = f"**Points Earned:** {pts} pts"
+    rank_text = f"**Leaderboard Rank:** {'#'+str(rank) if rank else '—'}"
+    embed.add_field(name="Stats", value=f"{points_text}\n{rank_text}", inline=False)
+
+    best_cat = None
+    if purpose_rows:
+        best_cat = max(purpose_rows, key=lambda r: (r[1], r[2]))[0]
+
+    if best_cat:
+        embed.add_field(name="Best Category", value=f"{best_cat}", inline=False)
+
+    if total_tickets > 0:
+        perc = (helped / total_tickets) * 100
+        embed.add_field(name="Participation",
+                       value=f"You joined in **{perc:.0f}%** (**{helped} tickets**) of Cruel's help tickets.",
+                       inline=False)
+    else:
+        embed.add_field(name="Participation", value="No tickets completed yet.", inline=False)
+
+    if purpose_rows:
+        lines = []
+        for purpose, joined, pts_p in purpose_rows:
+            denom = total_by_purpose.get(purpose, 0) or 1
+            pr = (joined / denom) * 100
+            lines.append(f"• **{purpose}** — {pts_p} pts • {pr:.0f}% of {denom} tickets")
+        value = "\n".join(lines[:20])
+        embed.add_field(name="By Purpose (Helper)", value=value, inline=False)
+
+    if requester_rows:
+        lines = []
+        for purpose, count in requester_rows:
+            lines.append(f"• **{purpose}** — {count} ticket{'s' if count != 1 else ''}")
+        value = "\n".join(lines[:20])
+        embed.add_field(name=f"Tickets Requested ({created} total)", value=value, inline=False)
+    elif created > 0:
+        embed.add_field(name=f"Tickets Requested ({created} total)", value="No breakdown available", inline=False)
+
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+@tree.command(name="ticketstats", description="Show this month's ticket stats (completion rate per purpose).")
+async def ticketstats(interaction: discord.Interaction):
+    today = date.today()
+    start = date(today.year, today.month, 1)
+    end = date(today.year + (today.month // 12), ((today.month % 12) + 1), 1)
+
+    lines = []
+    async with aiosqlite.connect(DB_FILE) as db:
+        for purpose in PURPOSES:
+            async with db.execute(
+                    "SELECT COUNT(*) FROM tickets WHERE purpose=? AND status IN ('open','completed','cancelled') "
+                    "AND date(substr(opened_at,1,10)) >= ? AND date(substr(opened_at,1,10)) < ?",
+                    (purpose, start.isoformat(), end.isoformat())) as cur:
+                opened = (await cur.fetchone())[0]
+
+            async with db.execute(
+                    "SELECT COUNT(*) FROM tickets WHERE purpose=? AND status='completed' AND closed_at IS NOT NULL "
+                    "AND date(substr(closed_at,1,10)) >= ? AND date(substr(closed_at,1,10)) < ?",
+                    (purpose, start.isoformat(), end.isoformat())) as cur:
+                completed = (await cur.fetchone())[0]
+
+            rate = (completed / opened * 100) if opened > 0 else 0.0
+            lines.append(f"**{purpose}** — Opened: {opened} | Completed: {completed} | Rate: **{rate:.1f}%**")
+
+    embed = discord.Embed(title=f"Ticket Stats — {today.strftime('%B %Y')}",
+                         description="\n".join(lines) if lines else "No tickets this month yet.",
+                         color=discord.Color.teal())
+    await interaction.response.send_message(embed=embed)
+
+@tree.command(name="resetleaderboard", description="Reset helper leaderboard (mods only).")
+@app_commands.checks.has_permissions(manage_messages=True)
+async def resetleaderboard(interaction: discord.Interaction):
+    async with aiosqlite.connect(DB_FILE) as db:
+        await db.execute("DELETE FROM helper_points")
+        await db.execute("DELETE FROM tickets")
+        await db.execute("DELETE FROM ticket_helpers")
+        await db.commit()
+    await interaction.response.send_message("Helper leaderboard and ticket request counts have been reset.")
+
+@tree.command(name="set_points", description="Set point value for a purpose (mods only).")
+@app_commands.describe(purpose="Which purpose to change", value="New point value (integer)")
+@app_commands.checks.has_permissions(manage_messages=True)
+async def set_points(interaction: discord.Interaction, purpose: str, value: int):
+    if purpose not in PURPOSES:
+        return await interaction.response.send_message(
+            f"Unknown purpose. Choose one of: {', '.join(PURPOSES)}", ephemeral=True)
+    if value < 0 or value > 1000:
+        return await interaction.response.send_message("Value must be between 0 and 1000.", ephemeral=True)
+
+    POINTS[purpose] = value
+    save_points(POINTS)
+    await interaction.response.send_message(f"Updated **{purpose}** points to **{value}**.")
+
+@tree.command(name="pointsadd", description="Manually add helper points for one ticket (mods only).")
+@app_commands.describe(member="Who to credit", purpose="Ticket type (purpose)", reason="Optional note for the mod log")
+@app_commands.checks.has_permissions(manage_messages=True)
+async def pointsadd(interaction: discord.Interaction, member: discord.Member, purpose: PurposeName,
+                   reason: Optional[str] = None):
+    purpose_str = purpose.value
+    points_each = POINTS.get(purpose_str, 1)
+
+    await add_points(member.id, points_each)
+    await interaction.response.send_message(
+        f"Added **{points_each}** points to {member.mention} for **{purpose_str}**.", ephemeral=True)
+
+    modlog = await get_ticket_log_channel(interaction.guild)
+    if modlog:
+        embed = discord.Embed(title="Manual Points Award", color=discord.Color.orange())
+        embed.add_field(name="Helper", value=f"{member.mention} ({member.id})", inline=False)
+        embed.add_field(name="Awarded By", value=interaction.user.mention, inline=True)
+        embed.add_field(name="Purpose", value=purpose_str, inline=True)
+        embed.add_field(name="Amount", value=f"**{points_each}**", inline=True)
+        if reason:
+            embed.add_field(name="Reason", value=reason[:1024], inline=False)
+        await modlog.send(embed=embed,
+                         allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+
+@tree.command(name="pointsremove", description="Manually remove helper points (mods only).")
+@app_commands.describe(member="Who to deduct points from", purpose="Ticket type (purpose)",
+                      reason="Optional note for the mod log")
+@app_commands.checks.has_permissions(manage_messages=True)
+async def pointsremove(interaction: discord.Interaction, member: discord.Member, purpose: PurposeName,
+                      reason: Optional[str] = None):
+    purpose_str = purpose.value
+    points_each = POINTS.get(purpose_str, 1)
+
+    await add_points(member.id, -points_each)
+    await interaction.response.send_message(
+        f"Removed **{points_each}** points from {member.mention} for **{purpose_str}**.", ephemeral=True)
+
+    modlog = await get_ticket_log_channel(interaction.guild)
+    if modlog:
+        embed = discord.Embed(title="Manual Points Removal", color=discord.Color.dark_red())
+        embed.add_field(name="Helper", value=f"{member.mention} ({member.id})", inline=False)
+        embed.add_field(name="Removed By", value=interaction.user.mention, inline=True)
+        embed.add_field(name="Purpose", value=purpose_str, inline=True)
+        embed.add_field(name="Amount", value=f"**-{points_each}**", inline=True)
+        if reason:
+            embed.add_field(name="Reason", value=reason[:1024], inline=False)
+        await modlog.send(embed=embed,
+                         allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+
+@tree.command(name="close_my_open_ticket", description="If your ticket channel was deleted, free your slot.")
+async def close_my_open_ticket(interaction: discord.Interaction):
+    async with aiosqlite.connect(DB_FILE) as db:
+        async with db.execute(
+                "SELECT channel_id FROM tickets WHERE guild_id=? AND requester_id=? AND status='open' LIMIT 1",
+                (interaction.guild.id, interaction.user.id)) as cur:
+            row = await cur.fetchone()
+        if not row:
+            return await interaction.response.send_message("You have no open ticket.", ephemeral=True)
+        await db.execute(
+            "UPDATE tickets SET status='cancelled', closed_at=? WHERE guild_id=? AND requester_id=? AND status='open'",
+            (datetime.utcnow().isoformat(), interaction.guild.id, interaction.user.id))
+        await db.commit()
+    await interaction.response.send_message("Done. You can create a new ticket now.", ephemeral=True)
+
+# ==================== EVENT HANDLERS ====================
+
+@client.event
+async def on_guild_channel_delete(channel: discord.abc.GuildChannel):
+    if isinstance(channel, discord.TextChannel):
+        async with aiosqlite.connect(DB_FILE) as db:
+            await db.execute(
+                "UPDATE tickets SET status='cancelled', closed_at=? WHERE channel_id=? AND status='open'",
+                (datetime.utcnow().isoformat(), channel.id))
+            await db.commit()
+
 @client.event
 async def on_ready():
-    # Initialize database
-    init_db()
+    await init_db()
 
-    # Register persistent views so buttons work after bot restarts
     client.add_view(VerificationView())
+    client.add_view(CreateTicketView())
+    client.add_view(TicketActionsView())
 
-    # Sync commands
     await tree.sync()
 
     print(f'✅ Bot is ready! Logged in as {client.user}')
     print(f'Bot is in {len(client.guilds)} server(s)')
 
+# ==================== ERROR HANDLERS ====================
 
-# Run the bot
+@setup_panel.error
+async def setup_panel_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    if isinstance(error, app_commands.errors.MissingPermissions):
+        await interaction.response.send_message("❌ You need Administrator permissions to use this command.",
+                                               ephemeral=True)
+
+@setup_ticket_panel.error
+async def setup_panel_ticket_error(interaction: discord.Interaction, error):
+    if isinstance(error, app_commands.errors.MissingPermissions):
+        await interaction.response.send_message("You need Manage Messages permission.", ephemeral=True)
+    else:
+        await interaction.response.send_message(f"Error: {error}", ephemeral=True)
+
+@resetleaderboard.error
+async def reset_error(interaction: discord.Interaction, error):
+    if isinstance(error, app_commands.errors.MissingPermissions):
+        await interaction.response.send_message("You need Manage Messages permission.", ephemeral=True)
+    else:
+        await interaction.response.send_message(f"Error: {error}", ephemeral=True)
+
+@set_points.error
+async def set_points_error(interaction: discord.Interaction, error):
+    if isinstance(error, app_commands.errors.MissingPermissions):
+        await interaction.response.send_message("You need Manage Messages permission.", ephemeral=True)
+    else:
+        await interaction.response.send_message(f"Error: {error}", ephemeral=True)
+
+@pointsremove.error
+async def pointsremove_error(interaction: discord.Interaction, error):
+    if isinstance(error, app_commands.errors.MissingPermissions):
+        await interaction.response.send_message("You need Manage Messages permission.", ephemeral=True)
+    else:
+        await interaction.response.send_message(f"Error: {error}", ephemeral=True)
+
+# ==================== RUN BOT ====================
+
 if __name__ == "__main__":
-    # Get Discord token from environment variable
     token = os.getenv('DISCORD_TOKEN')
 
     if not token:
