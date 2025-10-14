@@ -421,6 +421,36 @@ class VerificationView(View):
         modal = VerificationModal()
         await interaction.response.send_modal(modal)
 
+# ==================== ITEM CATEGORY UI ====================
+
+class ItemCategoryView(View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Weapons", style=discord.ButtonStyle.primary, custom_id="items_weapons")
+    async def weapons_button(self, interaction: discord.Interaction, button: Button):
+        await interaction.response.send_message("🗡️ Weapons category selected!", ephemeral=True)
+
+    @discord.ui.button(label="Helm", style=discord.ButtonStyle.primary, custom_id="items_helm")
+    async def helm_button(self, interaction: discord.Interaction, button: Button):
+        await interaction.response.send_message("⛑️ Helm category selected!", ephemeral=True)
+
+    @discord.ui.button(label="Armor", style=discord.ButtonStyle.primary, custom_id="items_armor")
+    async def armor_button(self, interaction: discord.Interaction, button: Button):
+        await interaction.response.send_message("🛡️ Armor category selected!", ephemeral=True)
+
+    @discord.ui.button(label="Cape", style=discord.ButtonStyle.primary, custom_id="items_cape")
+    async def cape_button(self, interaction: discord.Interaction, button: Button):
+        await interaction.response.send_message("🧥 Cape category selected!", ephemeral=True)
+
+    @discord.ui.button(label="Ground", style=discord.ButtonStyle.primary, custom_id="items_ground")
+    async def ground_button(self, interaction: discord.Interaction, button: Button):
+        await interaction.response.send_message("🌍 Ground category selected!", ephemeral=True)
+
+    @discord.ui.button(label="Seasonal", style=discord.ButtonStyle.secondary, custom_id="items_seasonal")
+    async def seasonal_button(self, interaction: discord.Interaction, button: Button):
+        await interaction.response.send_message("🎄 Seasonal category selected!", ephemeral=True)
+
 # ==================== TICKET SYSTEM UI ====================
 
 class CreateTicketView(discord.ui.View):
