@@ -835,6 +835,31 @@ async def setup_panel(interaction: discord.Interaction):
     else:
         await interaction.response.send_message("❌ Cannot send messages in this channel.", ephemeral=True)
 
+@tree.command(name="setup-all-items", description="Setup the all items panel (Admin only)")
+@app_commands.checks.has_permissions(administrator=True)
+async def setup_all_items(interaction: discord.Interaction):
+    items_embed = discord.Embed(
+        title="Adventure Quest Items",
+        description=(
+            "Browse through different item categories by clicking the buttons below:\n\n"
+            "🗡️ **Weapons** - Swords, staffs, and more\n"
+            "⛑️ **Helm** - Headgear and helmets\n"
+            "🛡️ **Armor** - Protective gear\n"
+            "🧥 **Cape** - Capes and back items\n"
+            "🌍 **Ground** - Ground items\n"
+            "🎄 **Seasonal** - Limited time seasonal items\n"
+        ),
+        color=discord.Color.gold()
+    )
+    
+    view = ItemCategoryView()
+    
+    if interaction.channel and hasattr(interaction.channel, 'send'):
+        await interaction.channel.send(embed=items_embed, view=view)
+        await interaction.response.send_message("✅ All items panel created!", ephemeral=True)
+    else:
+        await interaction.response.send_message("❌ Cannot send messages in this channel.", ephemeral=True)
+
 # Ticket Commands
 @tree.command(name="setup_ticket_panel", description="Post the Create Ticket panel here (mods only).")
 @app_commands.checks.has_permissions(manage_messages=True)
