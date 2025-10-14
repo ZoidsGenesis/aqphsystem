@@ -50,7 +50,7 @@ POINTS_FILE = "points.json"
 DB_FILE = "bot.db"
 HELPER_ROLE_NAME = "Helper"
 TICKET_LOG_CHANNEL_ID = 1422519093541474334  # Your specified channel for ticket logs
-REFERENCE_CATEGORY_ID = 1350991522513944789  # News category for positioning
+REFERENCE_CATEGORY_ID = 1426323234093269002  # Reference category for positioning
 
 PURPOSES = [
     "Ultra Speaker",
@@ -781,6 +781,7 @@ async def setup_panel(interaction: discord.Interaction):
 @tree.command(name="setup_ticket_panel", description="Post the Create Ticket panel here (mods only).")
 @app_commands.checks.has_permissions(manage_messages=True)
 async def setup_ticket_panel(interaction: discord.Interaction):
+    logo_file = discord.File("assets/logo.png", filename="logo.png")
     embed = discord.Embed(
         title="Need Help? Create a Ticket",
         description=(
@@ -788,9 +789,9 @@ async def setup_ticket_panel(interaction: discord.Interaction):
             "You'll choose a purpose, then enter your IGN / Server / Room.\n"
             f"Ticket channels are visible to the `{HELPER_ROLE_NAME}` role and your account."),
         color=0x520a05)
-    embed.set_thumbnail(url="https://i.imgur.com/9i0XBte.png")
+    embed.set_thumbnail(url="attachment://logo.png")
 
-    await interaction.channel.send(embed=embed, view=CreateTicketView())
+    await interaction.channel.send(file=logo_file, embed=embed, view=CreateTicketView())
     await interaction.response.send_message("Ticket panel created successfully!", ephemeral=True)
 
 @tree.command(name="leaderboard", description="Show top 20 helpers and top 5 requesters by points.")
