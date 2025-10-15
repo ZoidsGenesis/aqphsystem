@@ -429,7 +429,23 @@ class ItemCategoryView(View):
 
     @discord.ui.button(label="Weapons", style=discord.ButtonStyle.primary, custom_id="items_weapons")
     async def weapons_button(self, interaction: discord.Interaction, button: Button):
-        await interaction.response.send_message("🗡️ Weapons category selected!", ephemeral=True)
+        weapons_embed = discord.Embed(
+            title="🗡️ All Available Weapons",
+            description=(
+                "[All Available Swords](http://aqwwiki.wikidot.com/search-items-by-tag/parent/Swords/tags/-rare%20-pseudo-rare%20-seasonal%20%20-specialoffer%20-legend%20-_index%20-_redirect/perPage/250/order/title)\n\n"
+                "[All Available Axes](http://aqwwiki.wikidot.com/search-items-by-tag/parent/Axes/tags/-rare%20-pseudo-rare%20-seasonal%20%20-legend%20-specialoffer%20-_index%20-_redirect/perPage/250/order/title)\n\n"
+                "[All Available Daggers](http://aqwwiki.wikidot.com/search-items-by-tag/parent/Daggers/tags/-rare%20-pseudo-rare%20-seasonal%20%20-legend%20-specialoffer%20-_index%20-_redirect/perPage/250/order/title)\n\n"
+                "[All Available Gauntlets](http://aqwwiki.wikidot.com/search-items-by-tag/parent/Gauntlets/tags/-rare%20-pseudo-rare%20-seasonal%20%20-legend%20-specialoffer%20-_index%20-_redirect/perPage/250/order/title)\n\n"
+                "[All Available Bows](http://aqwwiki.wikidot.com/search-items-by-tag/parent/Bows/tags/-rare%20-pseudo-rare%20-seasonal%20%20-legend%20-specialoffer%20-_index%20-_redirect/perPage/250/order/title)\n\n"
+                "[All Available Whips](http://aqwwiki.wikidot.com/search-items-by-tag/parent/Whips/tags/-rare%20-pseudo-rare%20-seasonal%20%20-legend%20-specialoffer%20-_index%20-_redirect/perPage/250/order/title)\n\n"
+                "[All Available Maces](http://aqwwiki.wikidot.com/search-items-by-tag/parent/Maces/tags/-rare%20-pseudo-rare%20-seasonal%20%20-legend%20-specialoffer%20-_index%20-_redirect/perPage/250/order/title)\n\n"
+                "[All Available Guns](http://aqwwiki.wikidot.com/search-items-by-tag/parent/Guns/tags/-rare%20-pseudo-rare%20-seasonal%20%20-legend%20-specialoffer%20-_index%20-_redirect/perPage/250/order/title)\n\n"
+                "[All Available Staffs](http://aqwwiki.wikidot.com/search-items-by-tag/parent/Staffs/tags/-rare%20-pseudo-rare%20-seasonal%20%20-legend%20-specialoffer%20-_index%20-_redirect/perPage/250/order/title)\n\n"
+                "[All Available Wands](http://aqwwiki.wikidot.com/search-items-by-tag/parent/Wands/tags/-rare%20-pseudo-rare%20-seasonal%20%20-legend%20-specialoffer%20-_index%20-_redirect/perPage/250/order/title)"
+            ),
+            color=discord.Color.gold()
+        )
+        await interaction.response.send_message(embed=weapons_embed, ephemeral=True)
 
     @discord.ui.button(label="Helm", style=discord.ButtonStyle.primary, custom_id="items_helm")
     async def helm_button(self, interaction: discord.Interaction, button: Button):
